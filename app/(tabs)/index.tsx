@@ -1,98 +1,290 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import { IconSymbol } from '@/components/ui/icon-symbol';
+import { extractTextFromFile, extractTextFromPDF, extractTextFromDOCX } from '@/services/ocr/text-extractor';
+import { useBooksStore } from '@/store/books';
+import { Book } from '@/types';
+import * as DocumentPicker from 'expo-document-picker';
+import { router } from 'expo-router';
+import React, { useEffect, useState } from 'react';
+import {
+    ActivityIndicator,
+    Alert,
+    FlatList,
+    Image,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
+} from 'react-native';
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+export default function LibraryScreen() {
+  const { books, loadBooks, addBook } = useBooksStore();
+  const [isLoading, setIsLoading] = useState(true);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [processingStatus, setProcessingStatus] = useState('');
 
-export default function HomeScreen() {
+  useEffect(() => {
+    loadBooksData();
+  }, []);
+
+  const loadBooksData = async () => {
+    await loadBooks();
+    setIsLoading(false);
+  };
+
+  const handleAddBook = async () => {
+    try {
+      setProcessingStatus('Selecting file...');
+      
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'text/plain', 'text/*', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/msword'],
+        copyToCacheDirectory: true,
+      });
+
+      if (result.canceled) {
+        setProcessingStatus('');
+        return;
+      }
+
+      const file = result.assets[0];
+      const fileUri = file.uri;
+      const fileName = file.name;
+      const fileSize = file.size || 0;
+      
+      setIsProcessing(true);
+      setProcessingStatus(`Processing ${fileName}...`);
+
+      let extractionResult;
+
+      // Check file type and process accordingly
+      if (file.mimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf')) {
+        setProcessingStatus('Extracting text from PDF...');
+        extractionResult = await extractTextFromPDF(fileUri, fileName, fileSize);
+      } else if (fileName.toLowerCase().endsWith('.docx') || fileName.toLowerCase().endsWith('.doc')) {
+        setProcessingStatus('Extracting text from Word document...');
+        extractionResult = await extractTextFromDOCX(fileUri, fileName, fileSize);
+      } else {
+        setProcessingStatus('Reading text file...');
+        extractionResult = await extractTextFromFile(fileUri, fileName, fileSize);
+      }
+
+      if (extractionResult.success && extractionResult.book) {
+        addBook(extractionResult.book);
+        setProcessingStatus('');
+        Alert.alert(
+          'Success!', 
+          `${extractionResult.book.title} added to library with ${extractionResult.totalPages} pages!`
+        );
+        await loadBooksData();
+      } else {
+        setProcessingStatus('');
+        Alert.alert('Error', extractionResult.error || 'Failed to process file');
+      }
+    } catch (error) {
+      console.error('Error picking document:', error);
+      setProcessingStatus('');
+      Alert.alert('Error', 'Failed to add book: ' + (error instanceof Error ? error.message : 'Unknown error'));
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleBookPress = (book: Book) => {
+    // Navigate to reader
+    router.push({
+      pathname: '/(tabs)/reader',
+      params: { bookId: book.id },
+    });
+  };
+
+  const formatDate = (timestamp: number) => {
+    return new Date(timestamp).toLocaleDateString();
+  };
+
+  const renderBook = ({ item }: { item: Book }) => (
+    <TouchableOpacity 
+      style={styles.bookCard}
+      onPress={() => handleBookPress(item)}
+    >
+      <View style={styles.bookCover}>
+        {item.coverImage ? (
+          <Image source={{ uri: item.coverImage }} style={styles.coverImage} />
+        ) : (
+          <IconSymbol name="book.fill" size={40} color="#666" />
+        )}
+      </View>
+      
+      <View style={styles.bookInfo}>
+        <Text style={styles.bookTitle} numberOfLines={2}>
+          {item.title}
+        </Text>
+        {item.author && (
+          <Text style={styles.bookAuthor} numberOfLines={1}>
+            {item.author}
+          </Text>
+        )}
+        <Text style={styles.bookMeta}>
+          Added: {formatDate(item.addedDate)}
+        </Text>
+        {item.lastOpenedDate && (
+          <Text style={styles.bookMeta}>
+            Last read: {formatDate(item.lastOpenedDate)}
+          </Text>
+        )}
+      </View>
+    </TouchableOpacity>
+  );
+
+  const renderEmpty = () => (
+    <View style={styles.emptyContainer}>
+      <IconSymbol name="books.vertical" size={80} color="#ccc" />
+      <Text style={styles.emptyText}>No books in your library</Text>
+      <Text style={styles.emptySubtext}>
+        Tap the + button to add your first book
+      </Text>
+    </View>
+  );
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <Text style={styles.headerTitle}>My Library</Text>
+        <TouchableOpacity 
+          style={styles.addButton}
+          onPress={handleAddBook}
+          disabled={isProcessing}
+        >
+          <IconSymbol 
+            name="plus.circle.fill" 
+            size={32} 
+            color={isProcessing ? '#ccc' : '#FFFFFF'} 
+          />
+        </TouchableOpacity>
+      </View>
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+      {isProcessing && (
+        <View style={styles.processingContainer}>
+          <ActivityIndicator size="large" color="#007AFF" />
+          <Text style={styles.processingText}>{processingStatus}</Text>
+        </View>
+      )}
+
+      <FlatList
+        data={books}
+        renderItem={renderBook}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.listContent}
+        ListEmptyComponent={renderEmpty}
+        refreshing={isLoading}
+        onRefresh={loadBooksData}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  container: {
+    flex: 1,
+    backgroundColor: '#f5f5f5',
   },
-  stepContainer: {
-    gap: 8,
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 60,
+    paddingBottom: 20,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+  },
+  headerTitle: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    color: '#1a1a1a',
+  },
+  addButton: {
+    padding: 8,
+    backgroundColor: '#007AFF',
+    borderRadius: 20,
+  },
+  listContent: {
+    padding: 16,
+  },
+  bookCard: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  bookCover: {
+    width: 80,
+    height: 120,
+    backgroundColor: '#f0f0f0',
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+  },
+  coverImage: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 8,
+  },
+  bookInfo: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  bookTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#1a1a1a',
+    marginBottom: 4,
+  },
+  bookAuthor: {
+    fontSize: 14,
+    color: '#666',
     marginBottom: 8,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  bookMeta: {
+    fontSize: 12,
+    color: '#999',
+    marginTop: 2,
+  },
+  emptyContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: 100,
+  },
+  emptyText: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: '#666',
+    marginTop: 20,
+  },
+  emptySubtext: {
+    fontSize: 14,
+    color: '#999',
+    marginTop: 8,
+    textAlign: 'center',
+  },
+  processingContainer: {
+    padding: 20,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+    alignItems: 'center',
+  },
+  processingText: {
+    marginTop: 12,
+    fontSize: 14,
+    color: '#007AFF',
+    fontWeight: '500',
   },
 });
